@@ -1,5 +1,6 @@
 import { redisClient } from '../config/redis.js';
 import { calculateEstimatedFare, getRouteMetrics } from '../services/olaMaps.js';
+import crypto from 'crypto';
 
 //We keep running this loop continuously in the background
 export const startMatchmaker = (io , userSocketMap) =>{
@@ -173,7 +174,26 @@ export const startMatchmaker = (io , userSocketMap) =>{
                     const socketIdA = userSocketMap.get(userA);
                     const socketIdB = userSocketMap.get(userB);
 
+                    const matchId = crypto.randomUUID();
+                    const matchKey = `match:${matchId}`;
+
+                    await redisClient.hSet(matchKey , {
+                        queueKey,
+                        userA,
+                        userB,
+                        statusA: 'pending',
+                        statusB: 'pending',
+                        sharedFare: String(sharedFare),
+                        finalBillA: String(finalBillA),
+                        finalBillB: String(finalBillB),
+                        feeA: String(Math.round(feeA)),
+                        feeB: String(Math.round(feeB)) 
+                    })
+
+                    await redisClient.expire(matchKey , 90);
+
                     const matchPayloadA = {
+                        matchId,
                         status : 'match_found',
                         vehicle : 'Mini',
                         totalFare : sharedFare,
@@ -183,6 +203,7 @@ export const startMatchmaker = (io , userSocketMap) =>{
                         expiresIn : 90
                     }
                     const matchPayloadB = {
+                        matchId,
                         status : 'match_found',
                         vehicle : 'Mini',
                         totalFare : sharedFare,

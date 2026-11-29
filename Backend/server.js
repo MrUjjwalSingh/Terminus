@@ -92,6 +92,57 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
     })
 
 
+    socket.on('accept_match' , async({matchId , userId})=>{
+
+        const matchKey = `match:${matchId}`;
+        const match = await redisClient.hGetAll(matchKey);
+
+        //1.Expired or already cancelled
+        if(!match){
+            socket.emit('match_expired' , {matchId , message:'Match expired or cancelled'});
+            return;
+        }
+
+        //2. Else mark the user as accepted
+        let isUser = false;
+        if(userId === match.userA){
+            isUser = true;
+            await redisClient.hSet(matchKey , 'statusA' , 'accepted');
+        }
+        else if(userId === match.userB){
+            await redisClient.hSet(matchKey , 'statusB' , 'accepted');
+        }
+        else{
+            return ;
+        }
+
+        //3.Re reading whether both users have accepted 
+        const updatedMatch = await redisClient.hGetAll(matchKey);
+        try {
+            if(updatedMatch.statusA === 'accepted' && updatedMatch.statusB === 'accepted'){
+                await redisClient.del(matchKey , `request:${match.userA}` , `request:${match.userB}`);
+
+                const socketIdA = userSocketMap.get(match.userA);
+                const socketIdB = userSocketMap.get(match.userB);
+
+                if(socketIdA){
+                    io.to(socketIdA).emit('matchConfirmed' , {matchId , partnerId : match.userB ,   yourSplit: Number(match.finalBillA)});
+                }
+
+                if(socketIdB){
+                    io.to(socketIdB).emit('matchConfirmed' , {matchId , partnerId : match.userA ,   yourSplit: Number(match.finalBillB)});
+                }
+                console.log(`Match ${matchId} CONFIRMED between ${match.userA} and ${match.userB}`);
+            }
+            else{
+                socket.emit('waiting_for_partner' , {matchId , message: 'Accepted , waiting for your co-rider'});
+            }
+        } catch (error) {
+            console.error('Error in accept_match:', error);
+        }
+        
+    })
+
     //Delete the socket instance and its record from the map once the connection is disconnected
     socket.on('disconnect' , ()=>{
         //Remove the entry from the map on disconnect
