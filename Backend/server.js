@@ -143,6 +143,62 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         
     })
 
+    socket.on('reject_match', async({matchId , userId})=>{
+        try {
+            const matchKey = `match:${matchId}`;
+            const match = await redisClient.hGetAll(matchKey);
+            
+            if(!match){
+                socket.emit('match_expired' , {matchId , message : 'Match expired or cancelled'});
+                return;
+            }
+
+            let otherUserId;
+            if(userId === match.userA){
+                otherUserId = match.userB;
+            }
+            else if(userId === match.userB){
+                otherUserId = match.userA;
+            }
+            else{
+                return;
+            }
+
+            //Atomic Lock : only the first user to cancel proceeds ,other one is put in the queue of their respective bin
+            const deleted = await redisClient.del(matchKey);
+            if(deleted === 0){
+                //Both rejected simultaneously , in this case we remove any instance of user from geohash bin , if present due to the replacement done because of another user's cancellation or else it goes on.
+                await redisClient.zRem(match.queueKey , userId);
+                await redisClient.del(`request:${userId}`);
+                socket.emit('match_cancelled', { matchId, message: 'You rejected the match.' });
+                return;
+            }
+            //Remove the rejecting riders request
+            await redisClient.del(`request:${userId}`);
+
+            const otherRequest = await redisClient.hGetAll(`request:${otherUserId}`);
+            if(otherRequest && otherRequest.pickup_lat && otherRequest.pickup_lng){
+                await redisClient.geoAdd(match.queueKey , {
+                    longitude : parseInt(otherRequest.pickup_lng),
+                    latitude : parseInt(otherRequest.pickup_lat),
+                    member : otherUserId
+                })
+                await redisClient.sAdd('active_queues' , match.queueKey );
+            }
+        
+            socket.emit('match_cancelled' , {matchId , message:'You rejected the match'});
+
+            const otherSocketId = await redisClient.get(otherUserId);
+            if(otherSocketId){
+                io.to(otherSocketId).emit('match_rejected' , {matchId , message:'Your co-rdier rejected the match. You have been placed back in the queue'});
+            }
+            console.log(`Match ${matchId} REJECTED by ${userId}. Re-queued ${otherUserId} into ${match.queueKey}`);
+        } catch (error) {
+            console.error('Error in reject_match:', error);
+        }
+        
+    })
+
     //Delete the socket instance and its record from the map once the connection is disconnected
     socket.on('disconnect' , ()=>{
         //Remove the entry from the map on disconnect
