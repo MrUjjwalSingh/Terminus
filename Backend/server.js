@@ -121,7 +121,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         try {
             if(updatedMatch.statusA === 'accepted' && updatedMatch.statusB === 'accepted'){
                 await redisClient.del(matchKey , `request:${match.userA}` , `request:${match.userB}`);
-
+                await redisClient.zRem('pending_matches' , matchId );
                 const socketIdA = userSocketMap.get(match.userA);
                 const socketIdB = userSocketMap.get(match.userB);
 
@@ -173,6 +173,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
                 socket.emit('match_cancelled', { matchId, message: 'You rejected the match.' });
                 return;
             }
+            await redisClient.zRem('pending_matches', matchId);
             //Remove the rejecting riders request
             await redisClient.del(`request:${userId}`);
 
