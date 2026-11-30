@@ -3,6 +3,7 @@ import http from "http";
 import {Server} from "socket.io";
 import { redisClient,connectRedis } from "./src/config/redis.js";
 import { socketAuthMiddleware } from "./src/middleware/auth.js";
+import { startMatchmaker } from "./src/workers/matchmaker.js";
 import dotenv from 'dotenv';
 import geohash from 'ngeohash';
 
@@ -74,7 +75,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
                 preferred_vehicle : preferedVehicle,
                 baseline_fare : baselineFare.toString(),
                 pickup_lng : pickupLng.toString(),
-                pickup_lat : pickupLat,
+                pickup_lat : pickupLat.toString(),
                 dest_lng : destLng.toString(),
                 dest_lat : destLat.toString()
             })
@@ -98,7 +99,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         const match = await redisClient.hGetAll(matchKey);
 
         //1.Expired or already cancelled
-        if(!match){
+        if(!match || Object.keys(match).length === 0){
             socket.emit('match_expired' , {matchId , message:'Match expired or cancelled'});
             return;
         }
@@ -148,7 +149,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
             const matchKey = `match:${matchId}`;
             const match = await redisClient.hGetAll(matchKey);
             
-            if(!match){
+            if(!match || Object.keys(match).length === 0){
                 socket.emit('match_expired' , {matchId , message : 'Match expired or cancelled'});
                 return;
             }
@@ -180,8 +181,8 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
             const otherRequest = await redisClient.hGetAll(`request:${otherUserId}`);
             if(otherRequest && otherRequest.pickup_lat && otherRequest.pickup_lng){
                 await redisClient.geoAdd(match.queueKey , {
-                    longitude : parseInt(otherRequest.pickup_lng),
-                    latitude : parseInt(otherRequest.pickup_lat),
+                    longitude : parseFloat(otherRequest.pickup_lng),
+                    latitude : parseFloat(otherRequest.pickup_lat),
                     member : otherUserId
                 })
                 await redisClient.sAdd('active_queues' , match.queueKey );
@@ -189,7 +190,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         
             socket.emit('match_cancelled' , {matchId , message:'You rejected the match'});
 
-            const otherSocketId = await redisClient.get(otherUserId);
+            const otherSocketId = await userSocketMap.get(otherUserId);
             if(otherSocketId){
                 io.to(otherSocketId).emit('match_rejected' , {matchId , message:'Your co-rdier rejected the match. You have been placed back in the queue'});
             }
