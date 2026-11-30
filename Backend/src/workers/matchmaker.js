@@ -8,6 +8,64 @@ export const startMatchmaker = (io , userSocketMap) =>{
 
     setInterval(async()=>{
         try {
+            const sweepExpiredMatches = async(io , userSocketMap)=>{
+                const now = Date.now();
+
+                const expiredMatches = await redisClient.zRangeByScore('pending_matches' , 0 , now);
+
+                for(const matchId of expiredMatchIds){
+                    //Remove from the tracker first so that it isn't processed twice
+                    await redisClient.zRem('pending_matches' , matchId);
+
+                    const matchKey = `match:${matchId}`;
+                    const match = await redisClient.hGetAll(matchKey);
+                    if(!match || !match.userA) continue;  // this is to check if someone cancelled at the exact time when the timer stopped but before backend actually deleted the match automatically , userA check is for checking whether the payload is empty.
+
+                    await redisClient.del(matchKey);  //if deletion is done by this statement , it return 1 else 0.
+                    //Atomic Lock for checking if the deletioin was done after hGetAll or not
+                    if(deleted === 0) continue; //this means it was deleted
+
+                    const participants = [
+                        {userId : match.userA , status:match.statusA},
+                        {userId : match.userB , status:match.statusB}
+                    ]
+
+                    for(const {userId , status} of participants){
+                        if(status === 'accepted'){
+                            const req = await redisClient.hGetAll(`request:${userId}`);
+                            if(req && req.pickup_lat && req.pickup_lng){
+                                await redisClient.geoAdd(match.queueKey , {
+                                    longitude : pickup_lng,
+                                    latitude : pickup_lat,
+                                    member : userId 
+                                })
+                                await redisClient.sAdd('active_queues' , match.queueKey);
+                            }
+
+                            if(socketId){
+                                Socket.to(socketId).emit('match_expired' , {
+                                    matchId , 
+                                    requeued:true,
+                                    message:"Co-rider did not respond in time, you have been requeued"
+                                })
+                            }
+                        }
+                        else{
+                            await redisClient.del(`request:${userId}`);
+
+                            if(socketId){
+                                io.to(socketId).emit('match_expired' , {
+                                    matchId , 
+                                    requeued : false,
+                                    message: "Match timed out because you did not respond in time"
+                                });
+                            }
+                        }
+                        console.log(`Match ${matchId} TIMED OUT. Sweeper cleaned up both riders.`);
+                    }
+                }
+            }
+
             const queues = await redisClient.sMembers('active_queues');
 
             for(const queueKey of queues){
@@ -177,6 +235,8 @@ export const startMatchmaker = (io , userSocketMap) =>{
                     const matchId = crypto.randomUUID();
                     const matchKey = `match:${matchId}`;
 
+                    const expiresAt = Date.now() + 90_000;
+
                     await redisClient.hSet(matchKey , {
                         queueKey,
                         userA,
@@ -188,9 +248,10 @@ export const startMatchmaker = (io , userSocketMap) =>{
                         finalBillB: String(finalBillB),
                         feeA: String(Math.round(feeA)),
                         feeB: String(Math.round(feeB)) 
-                    })
+                    });
 
-                    await redisClient.expire(matchKey , 90);
+                    await redisClient.expire(matchKey , 120);
+                    await redisClient.zAdd('pending_matches' , {score:expiresAt , value:matchId });
 
                     const matchPayloadA = {
                         matchId,
