@@ -101,7 +101,7 @@ export const startMatchmaker = (io , userSocketMap) =>{
                     //Fetching the neighbours within 1 km from this user
                     const nearby = await redisClient.geoSearchWith(
                         queueKey , 
-                        {member : anchorUser},
+                        anchorUser,
                         {radius : 1 , unit : 'km'},
                         ['WITHDIST'],
                         {SORT : 'ASC'}

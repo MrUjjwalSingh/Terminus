@@ -3,6 +3,12 @@ import { supabase } from "../config/supabase.js";
 //Since we are going to use the authentication services provided by the supabase which will take care of the jwt access and refresh tokens , we jsut need to check if the user coming at the server contains a jwt access token or not.
 
 export const socketAuthMiddleware = async (socket , next) =>{
+
+    if (process.env.NODE_ENV === 'development' && socket.handshake.auth?.testUserId) {
+        socket.userId = socket.handshake.auth.testUserId;
+        return next();
+    }
+
     const token = socket.handshake.auth.token ;
 
     if(!token){

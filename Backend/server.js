@@ -93,7 +93,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
     })
 
 
-    socket.on('accept_match' , async({matchId , userId})=>{
+    socket.on('accept_match' , async({matchId})=>{
 
         const matchKey = `match:${matchId}`;
         const match = await redisClient.hGetAll(matchKey);
@@ -121,7 +121,9 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         const updatedMatch = await redisClient.hGetAll(matchKey);
         try {
             if(updatedMatch.statusA === 'accepted' && updatedMatch.statusB === 'accepted'){
-                await redisClient.del(matchKey , `request:${match.userA}` , `request:${match.userB}`);
+                await redisClient.del(matchKey);
+                await redisClient.del(`request:${match.userA}`);
+                await redisClient.del(`request:${match.userB}`);
                 await redisClient.zRem('pending_matches' , matchId );
                 const socketIdA = userSocketMap.get(match.userA);
                 const socketIdB = userSocketMap.get(match.userB);
@@ -144,7 +146,7 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         
     })
 
-    socket.on('reject_match', async({matchId , userId})=>{
+    socket.on('reject_match', async({matchId })=>{
         try {
             const matchKey = `match:${matchId}`;
             const match = await redisClient.hGetAll(matchKey);
