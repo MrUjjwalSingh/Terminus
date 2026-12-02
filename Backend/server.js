@@ -139,11 +139,15 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
                 const socketIdA = userSocketMap.get(match.userA);
                 const socketIdB = userSocketMap.get(match.userB);
 
+                const roomName = `match:${matchId}`;//this is the room in which both users can communicate after getting matched
+
                 if(socketIdA){
+                    io.in(socketIdA).socketsJoin(roomName);
                     io.to(socketIdA).emit('matchConfirmed' , {matchId , partnerId : match.userB ,   yourSplit: Number(match.finalBillA)});
                 }
 
                 if(socketIdB){
+                    io.in(socketIdB).socketsJoin(roomName);
                     io.to(socketIdB).emit('matchConfirmed' , {matchId , partnerId : match.userA ,   yourSplit: Number(match.finalBillB)});
                 }
                 console.log(`Match ${matchId} CONFIRMED between ${match.userA} and ${match.userB}`);
@@ -212,6 +216,25 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
             console.error('Error in reject_match:', error);
         }
         
+    })
+
+    socket.on('send_message' , ({matchId , text})=>{
+        const cleanText = text?.trim(); 
+        if(!matchId || !cleanText){
+            return;
+        }
+        const roomName = `match:${matchId}`;
+
+        if(!socket.rooms.has(roomName)){
+            return socket.emit('error' , {message : 'Not authorised for this match room'});
+        }
+
+        io.to(roomName).emit('receive_message' , {
+            matchId , 
+            senderId : socket.userId ,
+            text : cleanText,
+            timestamp : new Date.toISOString()
+        })
     })
 
     //Delete the socket instance and its record from the map once the connection is disconnected
