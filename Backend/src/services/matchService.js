@@ -1,4 +1,3 @@
-import { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "../config/supabase";
 
 export const saveConfirmedMatch = async({matchId , match , reqA})=>{

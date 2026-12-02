@@ -4,6 +4,7 @@ import {Server} from "socket.io";
 import { redisClient,connectRedis } from "./src/config/redis.js";
 import { socketAuthMiddleware } from "./src/middleware/auth.js";
 import { startMatchmaker } from "./src/workers/matchmaker.js";
+import { saveConfirmedMatch } from "./src/services/matchService.js";
 import dotenv from 'dotenv';
 import geohash from 'ngeohash';
 
@@ -121,7 +122,17 @@ io.on('connection',(socket)=>{ //here we create the connection and store the ret
         const updatedMatch = await redisClient.hGetAll(matchKey);
         try {
             if(updatedMatch.statusA === 'accepted' && updatedMatch.statusB === 'accepted'){
-                await redisClient.del(matchKey);
+                const deleted = await redisClient.del(matchKey);
+                if(deleted === 0){
+                    return ;
+                }
+
+                const reqA = await redisClient.hGetAll(`request:${match.userA}`);//here we only take reqA and we use the userB from its partner being matched
+
+                //calling the savedConfirmedMatch function to save the details inside the supabase
+                const savedMatch = await saveConfirmedMatch({matchId , match : updatedMatch , reqA})
+                console.log(`Match ${savedMatch.id} is saved to supabase`);
+
                 await redisClient.del(`request:${match.userA}`);
                 await redisClient.del(`request:${match.userB}`);
                 await redisClient.zRem('pending_matches' , matchId );
